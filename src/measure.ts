@@ -1,14 +1,20 @@
+import { cmToUnit, resolveCalibration, worldScale } from "./calibration.js";
+import { combineViews } from "./circumference.js";
 import { failure } from "./errors.js";
-import { clamp, distance, lerp, median, midpoint } from "./geometry.js";
+import { distance, lerp, median, midpoint } from "./geometry.js";
+import { poseGuidance } from "./guidance.js";
 import { LANDMARK as L } from "./landmarks.js";
 import { MaskSampler, type SilhouetteMask } from "./mask.js";
 import type {
   BodyMeasurements,
+  Calibration,
   Landmark,
+  LengthUnit,
   MeasureResult,
   MeasurementMethod,
   MeasurementName,
   Point,
+  View,
 } from "./types.js";
 
 /** One analysed frame: the detected pose plus, optionally, the person-segmentation mask. */
@@ -19,9 +25,9 @@ export interface PoseFrame {
   height: number;
   /** The 33 pose landmarks, normalized to the frame size. */
   landmarks: readonly Landmark[];
-  /** The same landmarks in metres, with the origin between the hips. */
+  /** The same landmarks in metres, with the origin between the hips. Used for calibration. */
   worldLandmarks?: readonly Landmark[];
-  /** Person segmentation. Needed for torso widths, inseam and the most accurate height. */
+  /** Person segmentation. Needed for torso widths and depths, inseam and the most accurate height. */
   mask?: SilhouetteMask;
   timestampMs?: number;
 }
@@ -29,6 +35,12 @@ export interface PoseFrame {
 export interface AnalyzeOptions {
   /** Landmarks less visible than this are ignored. Default `0.5`. */
   minLandmarkVisibility?: number;
+  /** Which way the person faces. Default `"front"`. */
+  view?: View;
+  /** How pixels are converted to real units. Default `{ method: "auto" }`. */
+  calibration?: Calibration;
+  /** Unit of calibrated measurements. Default `"cm"`. */
+  unit?: LengthUnit;
 }
 
 // Torso widths are measured in bands along the shoulder-to-hip line (0 = shoulders, 1 = hips).
@@ -37,6 +49,9 @@ export interface AnalyzeOptions {
 const CHEST_BAND = [0.25, 0.35] as const;
 const WAIST_BAND = [0.5, 0.8] as const;
 const HIP_BAND = [0.85, 1.15] as const;
+// Side views measure the waist at a fixed level, because the narrowest depth isn't the waist.
+const WAIST_DEPTH_BAND = [0.6, 0.7] as const;
+const HIP_DEPTH_BAND = [0.9, 1.15] as const;
 const BAND_ROWS = 15;
 const MIN_BAND_ROWS = 5;
 const SPIKE_TOLERANCE = 0.05;
@@ -48,6 +63,7 @@ const ANKLE_HEIGHT_RATIO = 0.042;
 
 const ESTIMATE_PENALTY = 0.6;
 const ARMS_OVERLAP_PENALTY = 0.3;
+const VIEW_MISMATCH_PENALTY = 0.3;
 
 interface RawMeasurement {
   value: number;
@@ -63,12 +79,13 @@ interface Estimate {
 }
 
 /**
- * Turns one detected pose (and optional segmentation mask) into body measurements in frame
- * pixels. This is the model-independent core of the package: `createBodyMeasurer()` runs
- * MediaPipe and passes each result through it.
+ * Turns one detected pose (and optional segmentation mask) into body measurements. This is the
+ * model-independent core of the package: `createBodyMeasurer()` runs MediaPipe and passes each
+ * result through it.
  */
 export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): MeasureResult {
   const minVisibility = options.minLandmarkVisibility ?? 0.5;
+  const view = options.view ?? "front";
   const { width, height, landmarks } = frame;
 
   if (landmarks.length < 33) {
@@ -89,7 +106,9 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
   if (!seen(L.leftShoulder, L.rightShoulder, L.leftHip, L.rightHip)) {
     return failure(
       "KEYPOINTS_NOT_VISIBLE",
-      "Your shoulders and hips must be visible. Face the camera and step back so your whole body is in view.",
+      "Your shoulders and hips must be visible. Step back so your whole body is in view.",
+      undefined,
+      ["FULL_BODY_NOT_VISIBLE"],
     );
   }
 
@@ -99,24 +118,25 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
   const hips = midpoint(at(L.leftHip), at(L.rightHip));
   const torso = distance(shoulders, hips);
   if (torso < 1) {
-    return failure("KEYPOINTS_NOT_VISIBLE", "The torso is too small to measure. Step closer.");
+    return failure(
+      "KEYPOINTS_NOT_VISIBLE",
+      "The torso is too small to measure. Step closer.",
+      undefined,
+      ["STEP_CLOSER"],
+    );
   }
-
-  const raw: Partial<Record<MeasurementName, RawMeasurement>> = {};
   const shoulderWidth = distance(leftShoulder, rightShoulder);
-  raw.shoulderWidth = {
-    value: shoulderWidth,
-    confidence: minVisibilityOf(L.leftShoulder, L.rightShoulder),
-    method: "landmarks",
-    overlay: [rightShoulder, leftShoulder],
-  };
-
+  const torsoConfidence = minVisibilityOf(L.leftShoulder, L.rightShoulder, L.leftHip, L.rightHip);
   const sampler = frame.mask ? new MaskSampler(frame.mask, width, height) : undefined;
+  const raw: Partial<Record<MeasurementName, RawMeasurement>> = {};
+  let armsOverlap = false;
+  let legsTogether = false;
 
   // Height: crown of the head to the floor.
   const crown = findCrown();
   const floor = findFloor(crown);
-  if (crown && floor && floor.y > crown.y && floor.y - crown.y > 2 * torso) {
+  const fullBody = crown && floor && floor.y > crown.y && floor.y - crown.y > 2 * torso;
+  if (fullBody) {
     raw.height = {
       value: floor.y - crown.y,
       confidence: Math.min(crown.confidence, floor.confidence),
@@ -128,98 +148,146 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
     };
   }
 
-  if (sampler) {
-    const arms = [
-      [L.leftShoulder, L.leftElbow, L.leftWrist, L.leftIndex],
-      [L.rightShoulder, L.rightElbow, L.rightWrist, L.rightIndex],
-    ].map((ids) => ids.filter((i) => seen(i)).map(at));
+  if (view === "front") {
+    raw.shoulderWidth = {
+      value: shoulderWidth,
+      confidence: minVisibilityOf(L.leftShoulder, L.rightShoulder),
+      method: "landmarks",
+      overlay: [rightShoulder, leftShoulder],
+    };
 
-    let crotchY: number | undefined;
-    if (floor && !floor.estimated) {
-      const start = floor.y - 0.03 * torso;
-      const found = [-1, 0, 1]
-        .map((dx) => sampler.firstInsideAbove(hips.x + dx, start, hips.y))
-        .filter((y): y is number => y !== null);
-      if (found.length >= 2) {
-        crotchY = median(found);
-        if (floor.y - crotchY > 0.5 * torso) {
-          raw.inseam = {
-            value: floor.y - crotchY,
-            confidence: Math.min(floor.confidence, minVisibilityOf(L.leftHip, L.rightHip)),
-            method: "silhouette",
-            overlay: [
-              { x: hips.x, y: crotchY },
-              { x: hips.x, y: floor.y },
-            ],
-          };
+    if (sampler) {
+      let crotchY: number | undefined;
+      if (floor && !floor.estimated) {
+        const start = floor.y - 0.03 * torso;
+        legsTogether = sampler.valueAt(hips.x, start) >= 0.5;
+        const found = [-1, 0, 1]
+          .map((dx) => sampler.firstInsideAbove(hips.x + dx, start, hips.y))
+          .filter((y): y is number => y !== null);
+        if (found.length >= 2) {
+          crotchY = median(found);
+          if (floor.y - crotchY > 0.5 * torso) {
+            raw.inseam = {
+              value: floor.y - crotchY,
+              confidence: Math.min(floor.confidence, minVisibilityOf(L.leftHip, L.rightHip)),
+              method: "silhouette",
+              overlay: [
+                { x: hips.x, y: crotchY },
+                { x: hips.x, y: floor.y },
+              ],
+            };
+          }
         }
+      }
+
+      const arms = [
+        [L.leftShoulder, L.leftElbow, L.leftWrist, L.leftIndex],
+        [L.rightShoulder, L.rightElbow, L.rightWrist, L.rightIndex],
+      ].map((ids) => ids.filter((i) => seen(i)).map(at));
+      const widths: Array<[MeasurementName, readonly [number, number], Pick]> = [
+        ["chestWidth", CHEST_BAND, "median"],
+        ["waistWidth", WAIST_BAND, "min"],
+        ["hipWidth", HIP_BAND, "max"],
+      ];
+      for (const [name, band, pick] of widths) {
+        const span = torsoSpan(sampler, shoulders, hips, band, pick, 1.5 * shoulderWidth, crotchY);
+        if (!span) continue;
+        const overlaps = arms.some((arm) => crossesSpan(arm, span.y, span.left, span.right));
+        armsOverlap ||= overlaps;
+        raw[name] = spanMeasurement(
+          span,
+          torsoConfidence * span.coverage * (overlaps ? ARMS_OVERLAP_PENALTY : 1),
+        );
       }
     }
 
-    const torsoConfidence = minVisibilityOf(L.leftShoulder, L.rightShoulder, L.leftHip, L.rightHip);
-    const widths: Array<[MeasurementName, readonly [number, number], "median" | "min" | "max"]> = [
-      ["chestWidth", CHEST_BAND, "median"],
-      ["waistWidth", WAIST_BAND, "min"],
-      ["hipWidth", HIP_BAND, "max"],
-    ];
-    for (const [name, band, pick] of widths) {
-      const result = torsoWidth(sampler, shoulders, hips, band, pick, 1.5 * shoulderWidth, crotchY);
-      if (!result) continue;
-      const overlapsArm = arms.some((arm) => crossesSpan(arm, result.y, result.left, result.right));
-      raw[name] = {
-        value: result.width,
-        confidence: torsoConfidence * result.coverage * (overlapsArm ? ARMS_OVERLAP_PENALTY : 1),
-        method: "silhouette",
-        overlay: [
-          { x: result.left, y: result.y },
-          { x: result.right, y: result.y },
-        ],
+    // Arm length: shoulder to elbow to wrist, averaged over the visible arms.
+    const armLengths = [
+      [L.leftShoulder, L.leftElbow, L.leftWrist],
+      [L.rightShoulder, L.rightElbow, L.rightWrist],
+    ]
+      .filter((ids) => seen(...ids))
+      .map((ids) => {
+        const [s, e, w] = ids.map(at);
+        return {
+          value: distance(s, e) + distance(e, w),
+          confidence: minVisibilityOf(...ids),
+          overlay: [s, e, w],
+        };
+      });
+    if (armLengths.length > 0) {
+      const total = armLengths.reduce((sum, arm) => sum + arm.confidence, 0);
+      const best = armLengths.reduce((a, b) => (b.confidence > a.confidence ? b : a));
+      raw.armLength = {
+        value: armLengths.reduce((sum, arm) => sum + arm.value * arm.confidence, 0) / total,
+        confidence: total / armLengths.length,
+        method: "landmarks",
+        overlay: best.overlay,
       };
+    }
+  } else if (sampler) {
+    // Side-on, the silhouette's width is the body's depth. Arms hang inside the outline.
+    const depths: Array<[MeasurementName, readonly [number, number], Pick]> = [
+      ["chestDepth", CHEST_BAND, "median"],
+      ["waistDepth", WAIST_DEPTH_BAND, "median"],
+      ["hipDepth", HIP_DEPTH_BAND, "max"],
+    ];
+    for (const [name, band, pick] of depths) {
+      const span = torsoSpan(sampler, shoulders, hips, band, pick, torso, undefined);
+      if (span) raw[name] = spanMeasurement(span, torsoConfidence * span.coverage);
     }
   }
 
-  // Arm length: shoulder to elbow to wrist, averaged over the visible arms.
-  const arms = [
-    [L.leftShoulder, L.leftElbow, L.leftWrist],
-    [L.rightShoulder, L.rightElbow, L.rightWrist],
-  ]
-    .filter((ids) => seen(...ids))
-    .map((ids) => {
-      const [s, e, w] = ids.map(at);
-      return {
-        value: distance(s, e) + distance(e, w),
-        confidence: minVisibilityOf(...ids),
-        overlay: [s, e, w],
-      };
-    });
-  if (arms.length > 0) {
-    const total = arms.reduce((sum, arm) => sum + arm.confidence, 0);
-    const best = arms.reduce((a, b) => (b.confidence > a.confidence ? b : a));
-    raw.armLength = {
-      value: arms.reduce((sum, arm) => sum + arm.value * arm.confidence, 0) / total,
-      confidence: total / arms.length,
-      method: "landmarks",
-      overlay: best.overlay,
-    };
-  }
+  const visiblePoints = landmarks.flatMap((_, i) => (seen(i) ? [at(i)] : []));
+  const guidance = poseGuidance({
+    view,
+    width,
+    height,
+    visiblePoints,
+    shoulders,
+    hips,
+    torso,
+    shoulderWidth,
+    crownY: fullBody ? crown.y : undefined,
+    floorY: fullBody ? floor.y : undefined,
+    armsOverlap,
+    legsTogether,
+  });
+  const wrongView = guidance.includes(view === "front" ? "FACE_CAMERA" : "TURN_SIDEWAYS");
 
-  const measurements: BodyMeasurements = {};
+  const calibration = resolveCalibration(options.calibration, {
+    heightPx: raw.height,
+    world: worldScale(landmarks, frame.worldLandmarks, width, height, minVisibility),
+  });
+  for (const code of calibration.guidance) if (!guidance.includes(code)) guidance.push(code);
+
+  const unit = options.unit ?? "cm";
+  const scale = calibration.info.cmPerPixel;
+  let measurements: BodyMeasurements = {};
   const overlay: Partial<Record<MeasurementName, Point[]>> = {};
   for (const name of Object.keys(raw) as MeasurementName[]) {
     const m = raw[name] as RawMeasurement;
-    measurements[name] = {
-      value: m.value,
-      unit: "px",
-      confidence: clamp(m.confidence, 0, 1),
-      method: m.method,
-    };
+    const confidence = Math.min(
+      1,
+      Math.max(0, m.confidence) *
+        (wrongView ? VIEW_MISMATCH_PENALTY : 1) *
+        (scale === undefined ? 1 : calibration.info.confidence),
+    );
+    measurements[name] =
+      scale === undefined
+        ? { value: m.value, unit: "px", confidence, method: m.method }
+        : { value: cmToUnit(m.value * scale, unit), unit, confidence, method: m.method };
     overlay[name] = m.overlay;
   }
+  if (view === "front") measurements = combineViews(measurements);
 
   return {
     success: true,
+    view,
     measurements,
     confidence: median(Object.values(measurements).map((m) => m.confidence)),
+    calibration: calibration.info,
+    guidance,
     landmarks: landmarks.map(({ x, y, z, visibility: v }) => ({ x, y, z, visibility: v })),
     overlay,
     frameWidth: width,
@@ -237,7 +305,11 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
       : seen(L.nose)
         ? at(L.nose).x
         : shoulders.x;
-    const halfHead = earsSeen ? 0.6 * distance(at(L.leftEar), at(L.rightEar)) : 0.3 * shoulderWidth;
+    // Side-on the ears overlap, so the search window can't be based on their distance alone.
+    const halfHead = Math.max(
+      earsSeen ? 0.6 * distance(at(L.leftEar), at(L.rightEar)) : 0.3 * shoulderWidth,
+      0.15 * torso,
+    );
     const confidence = eyesSeen ? minVisibilityOf(L.leftEye, L.rightEye) : visibility(L.nose);
 
     const top = sampler?.topEdge(eyeY, headX - halfHead, headX + halfHead) ?? null;
@@ -253,7 +325,7 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
     return null;
   }
 
-  function findFloor(crown: Estimate | null): Estimate | null {
+  function findFloor(crownEstimate: Estimate | null): Estimate | null {
     const feet = [L.leftHeel, L.rightHeel, L.leftFootIndex, L.rightFootIndex].filter((i) =>
       seen(i),
     );
@@ -264,32 +336,47 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
       return { y, confidence, estimated: false };
     }
     const ankles = [L.leftAnkle, L.rightAnkle].filter((i) => seen(i));
-    if (ankles.length === 0 || !crown) return null;
+    if (ankles.length === 0 || !crownEstimate) return null;
     const ankleY = Math.max(...ankles.map((i) => at(i).y));
-    const y = ankleY + (ANKLE_HEIGHT_RATIO / (1 - ANKLE_HEIGHT_RATIO)) * (ankleY - crown.y);
+    const y = ankleY + (ANKLE_HEIGHT_RATIO / (1 - ANKLE_HEIGHT_RATIO)) * (ankleY - crownEstimate.y);
     if (y > height) return null;
     const confidence = Math.max(...ankles.map(visibility)) * ESTIMATE_PENALTY;
     return { y, confidence, estimated: true };
   }
 }
 
-interface WidthSample {
+type Pick = "median" | "min" | "max";
+
+interface Span {
   width: number;
   left: number;
   right: number;
   y: number;
 }
 
-function torsoWidth(
+function spanMeasurement(span: Span, confidence: number): RawMeasurement {
+  return {
+    value: span.width,
+    confidence,
+    method: "silhouette",
+    overlay: [
+      { x: span.left, y: span.y },
+      { x: span.right, y: span.y },
+    ],
+  };
+}
+
+/** Silhouette width across the torso within a band, picked by `pick`, with glitchy rows dropped. */
+function torsoSpan(
   sampler: MaskSampler,
   shoulders: Point,
   hips: Point,
   band: readonly [number, number],
-  pick: "median" | "min" | "max",
+  pick: Pick,
   maxHalfWidth: number,
   stopY: number | undefined,
-): (WidthSample & { coverage: number }) | null {
-  const samples: WidthSample[] = [];
+): (Span & { coverage: number }) | null {
+  const samples: Span[] = [];
   let rows = 0;
   for (let i = 0; i < BAND_ROWS; i++) {
     const center = lerp(shoulders, hips, band[0] + ((band[1] - band[0]) * i) / (BAND_ROWS - 1));

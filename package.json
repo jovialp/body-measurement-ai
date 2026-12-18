@@ -1,6 +1,6 @@
 {
   "name": "body-measurement-ai",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Estimate body measurements (height, shoulder, chest, waist and hip widths, inseam, arm length) from a webcam feed in the browser with MediaPipe Pose Landmarker",
   "type": "module",
   "exports": {
@@ -59,6 +59,7 @@
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.0",
     "prettier": "^3.10.3",
     "publint": "^0.3.25",
     "typescript": "npm:@typescript/typescript6@^6.0.2",

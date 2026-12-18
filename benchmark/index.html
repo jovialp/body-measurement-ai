@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>body-measurement-ai accuracy benchmark</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "body-measurement-ai": "../dist/index.js",
+          "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0/vision_bundle.mjs"
+        }
+      }
+    </script>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem auto;
+        max-width: 60rem;
+        padding: 0 1rem;
+      }
+      table {
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        border: 1px solid #ccc;
+        padding: 0.25rem 0.5rem;
+        text-align: right;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      label {
+        display: block;
+        margin: 0.5rem 0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Accuracy benchmark</h1>
+    <p>
+      Compares predictions with tape-measured values. Photos are processed in this browser and are
+      never uploaded. See <code>benchmark/README.md</code> for the protocol.
+    </p>
+    <label>Ground truth CSV <input id="csv" type="file" accept=".csv,text/csv" /></label>
+    <label>Photos <input id="photos" type="file" accept="image/*" multiple /></label>
+    <label>
+      Calibration
+      <select id="calibration">
+        <option value="user-height">User height (height itself isn't evaluated)</option>
+        <option value="world-landmarks">World landmarks (evaluates height too)</option>
+      </select>
+    </label>
+    <button id="run" type="button">Run</button>
+    <p id="status" role="status"></p>
+    <div id="results"></div>
+    <script type="module" src="./benchmark.js"></script>
+  </body>
+</html>

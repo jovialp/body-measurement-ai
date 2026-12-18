@@ -29,8 +29,10 @@ CI runs all of these on every push and pull request.
 
 The unit tests don't need a camera or the model:
 
-- `test/fixtures/synthetic-body.ts` renders a person with known dimensions: landmarks, world landmarks and a segmentation mask. The measurement tests check `analyzePose()` against those dimensions.
+- `test/fixtures/synthetic-body.ts` renders a person with known dimensions, facing the camera or side-on: landmarks, world landmarks and a segmentation mask. The measurement tests check `analyzePose()` against those dimensions.
 - `test/measurer.test.ts` replaces `@mediapipe/tasks-vision` with a mock.
+
+Real-world accuracy is measured separately, with tape measurements of real people. See [`benchmark/README.md`](./benchmark/README.md).
 
 ## Updating MediaPipe
 

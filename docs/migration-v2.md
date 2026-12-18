@@ -38,12 +38,12 @@ if (isErrorResult(result)) return;
 console.log(result.shoulderWidth); // number, in pixels
 ```
 
-v2 returns each measurement as an object, and leaves it out when it can't be measured:
+v2 returns each measurement as an object, and leaves it out when it can't be measured. Since 2.1, values are calibrated to centimetres; pass `calibration: { method: "none" }` to get pixels as in v1:
 
 ```ts
 const result = measurer.measure(video);
 if (!result.success) return;
-console.log(result.measurements.shoulderWidth?.value); // number, in pixels
+console.log(result.measurements.shoulderWidth?.value); // number, in centimetres
 console.log(result.measurements.shoulderWidth?.confidence); // 0–1
 ```
 

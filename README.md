@@ -1,14 +1,17 @@
 # Body Measurement AI
 
-`body-measurement-ai` estimates body measurements from a webcam feed, entirely in the browser. It uses [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) to find 33 body landmarks and a person-segmentation mask, then measures height, shoulder, chest, waist and hip widths, inseam and arm length. It works with any front-end stack, including React and Next.js.
+`body-measurement-ai` estimates body measurements from a webcam feed, entirely in the browser. It uses [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) to find 33 body landmarks and a person-segmentation mask. From those it measures height, shoulder, chest, waist and hip widths, body depths, chest, waist and hip circumferences, inseam and arm length, in centimetres or inches. It works with any front-end stack, including React and Next.js.
 
-> [!NOTE]
-> Measurements are in **pixels** of the analysed frame. They describe where the body is in the image, not its size in centimetres or inches.
+> [!IMPORTANT]
+> These are estimates from a single camera. Their accuracy hasn't been validated against tape measurements of real people yet. The [benchmark](./benchmark/README.md) describes how to measure it. Show users the confidence, and let them correct the values.
 
 ## Features
 
-- **Seven measurements per frame**: height, shoulder width, chest width, waist width, hip width, inseam and arm length.
-- **Silhouette-based widths.** Torso widths come from the segmentation mask, not from the distance between joints.
+- **Real units.** Calibrate with the user's height, with MediaPipe's metric 3D landmarks (no input needed), or with an object of known size, such as a bank card.
+- **Silhouette-based widths and depths.** Torso widths and depths come from the segmentation mask, not from the distance between joints.
+- **Circumferences.** Combine a front and a side capture to get chest, waist and hip circumferences.
+- **Stable captures.** `capture()` waits for consecutive good frames that agree with each other, then combines them.
+- **Pose guidance.** Every result says what the person should change: step back, face the camera, move the arms away from the body, and so on.
 - **Confidence per measurement**, plus the method used (`silhouette`, `landmarks` or `estimated`) and overlay points that show where each one was taken.
 - **On-device.** Video frames never leave the browser.
 - **No exceptions** for expected failures. Functions return results with a machine-readable error `code`.
@@ -39,7 +42,8 @@ const video = document.querySelector("video")!;
 const camera = await setupCamera(video);
 if (isErrorResult(camera)) throw new Error(camera.message);
 
-const measurer = await createBodyMeasurer();
+// The user's height makes the scale reliable. Without it, MediaPipe's 3D landmarks are used.
+const measurer = await createBodyMeasurer({ calibration: { userHeightCm: 175 } });
 if (isErrorResult(measurer)) throw new Error(measurer.message);
 
 measurer.start(video, (result) => {
@@ -47,10 +51,34 @@ measurer.start(video, (result) => {
     console.warn(result.code, result.message);
     return;
   }
-  const { height, waistWidth } = result.measurements;
-  console.log(height?.value, waistWidth?.value);
+  const { waistWidth, inseam } = result.measurements;
+  console.log(waistWidth?.value, inseam?.value, result.guidance); // centimetres
 });
 ```
+
+## Capturing front and side
+
+`capture()` measures until enough consecutive frames show a good pose and agree with each other. Capture the front, ask the user to turn 90°, capture the side, then combine the two views into circumferences:
+
+```ts
+import { combineViews, createBodyMeasurer, isErrorResult } from "body-measurement-ai";
+
+const measurer = await createBodyMeasurer({ calibration: { userHeightCm: 175 } });
+if (isErrorResult(measurer)) throw new Error(measurer.message);
+
+const front = await measurer.capture(video, {
+  view: "front",
+  onFrame: (frame) => showGuidance(frame), // For example "Step back", "Arms away from the body".
+});
+if (!front.success) throw new Error(front.message);
+
+const side = await measurer.capture(video, { view: "side" });
+const body = combineViews(front.measurements, side.success ? side.measurements : undefined);
+
+console.log(body.chestCircumference, body.waistCircumference, body.hipCircumference);
+```
+
+Without a side view, `combineViews()` (and every front-view result) still estimates circumferences from the widths and typical body proportions. Those come with `method: "estimated"` and a lower confidence.
 
 ## React / Next.js
 
@@ -67,7 +95,7 @@ import {
   type MeasurementName,
 } from "body-measurement-ai";
 
-const LABELS: Record<MeasurementName, string> = {
+const LABELS: Partial<Record<MeasurementName, string>> = {
   height: "Height",
   shoulderWidth: "Shoulder width",
   chestWidth: "Chest width",
@@ -75,6 +103,7 @@ const LABELS: Record<MeasurementName, string> = {
   hipWidth: "Hip width",
   inseam: "Inseam",
   armLength: "Arm length",
+  waistCircumference: "Waist (estimated)",
 };
 
 export default function BodyMeasurement() {
@@ -145,26 +174,62 @@ Keep `"use client"` at the top of any component that uses the camera. Importing 
 ## Taking good measurements
 
 - Show the whole body, from head to feet, with a little margin.
-- Face the camera and stand upright. Hold the arms slightly away from the body, and stand with the feet hip-width apart.
+- For the front view, face the camera and stand upright. Hold the arms slightly away from the body, and stand with the feet hip-width apart.
+- For the side view, turn 90° and let the arms hang relaxed.
 - Wear fitted clothing, and use a plain, well-lit background.
 - Put the camera at about waist height, level, 2–3 m away.
 
+The `guidance` codes in every result tell you which of these needs fixing.
+
 ## Measurements
 
-| Name            | How it's measured                                                                                                                |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `height`        | Top of the head to the floor. The head top comes from the silhouette; without segmentation it's estimated from face proportions. |
-| `shoulderWidth` | Distance between the shoulder landmarks.                                                                                         |
-| `chestWidth`    | Silhouette width about 30% of the way from the shoulders to the hips.                                                            |
-| `waistWidth`    | Narrowest silhouette width between 50% and 80% of the way from the shoulders to the hips.                                        |
-| `hipWidth`      | Widest silhouette width around the hip landmarks.                                                                                |
-| `inseam`        | Crotch to floor, found from the gap between the legs.                                                                            |
-| `armLength`     | Shoulder to elbow to wrist, averaged over the visible arms.                                                                      |
+| Name                                                           | View  | How it's measured                                                                                                                       |
+| -------------------------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `height`                                                       | both  | Top of the head to the floor. The head top comes from the silhouette; without segmentation it's estimated from face proportions.        |
+| `shoulderWidth`                                                | front | Distance between the shoulder landmarks.                                                                                                |
+| `chestWidth`                                                   | front | Silhouette width about 30% of the way from the shoulders to the hips.                                                                   |
+| `waistWidth`                                                   | front | Narrowest silhouette width between 50% and 80% of the way from the shoulders to the hips.                                               |
+| `hipWidth`                                                     | front | Widest silhouette width around the hip landmarks.                                                                                       |
+| `inseam`                                                       | front | Crotch to floor, found from the gap between the legs.                                                                                   |
+| `armLength`                                                    | front | Shoulder to elbow to wrist, averaged over the visible arms.                                                                             |
+| `chestDepth`, `waistDepth`, `hipDepth`                         | side  | Silhouette depth at the chest, the waist (about 65% of the way down the torso) and the widest part of the hips.                         |
+| `chestCircumference`, `waistCircumference`, `hipCircumference` | front | Perimeter of an ellipse with the measured width and depth (Ramanujan's approximation). From a front view alone, the depth is estimated. |
 
 A measurement is left out when the body parts it needs aren't visible, rather than guessed. Each value comes with:
 
-- `confidence`: a 0–1 reliability score. It drops when landmarks are hard to see, when part of a measurement is estimated, or when the arms touch the torso and distort a width.
+- `unit`: `"cm"`, `"in"` or, when uncalibrated, `"px"`.
+- `confidence`: a 0–1 reliability score. It drops when landmarks are hard to see, when part of a measurement is estimated, when the calibration is approximate, or when the arms touch the torso and distort a width.
 - `method`: `silhouette`, `landmarks` or `estimated`.
+
+## Calibration
+
+The camera sees pixels, so a scale is needed to get centimetres. Pass `calibration` to `createBodyMeasurer()`, or change it later with `measurer.setCalibration()`.
+
+| Calibration                                          | Use it when                                                                                                                                                                                                                             |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ userHeightCm }` (`method: "auto"`, the default)   | You can ask for the user's height. This is the most reliable option. Without a height, `auto` uses the world landmarks. When both are available, the world landmarks cross-check the height and add `CHECK_HEIGHT` when it looks wrong. |
+| `{ method: "world-landmarks" }`                      | You can't ask for anything. MediaPipe's metric 3D landmarks come from a learned body model, so expect errors of several percent.                                                                                                        |
+| `{ method: "reference-object", from, to, lengthCm }` | An object of known length is held at the body's distance from the camera. For example, a bank card's long edge is 8.56 cm. `from` and `to` are its ends in frame pixels, for example tapped by the user.                                |
+| `{ method: "none" }`                                 | You want pixels.                                                                                                                                                                                                                        |
+
+`result.calibration` reports the method actually used, the scale (`cmPerPixel`) and its confidence. If the requested calibration isn't possible for a frame, for example because the feet are out of view, the method is `"none"` and the values stay in pixels. Use `unit: "in"` for inches.
+
+## Guidance
+
+| Code                    | Meaning                                                                   |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `FULL_BODY_NOT_VISIBLE` | The head or the feet aren't in the frame.                                 |
+| `STEP_BACK`             | The body touches the edge of the frame.                                   |
+| `STEP_CLOSER`           | The body is too small in the frame for precise measurements.              |
+| `FACE_CAMERA`           | A front view was requested, but the person isn't facing the camera.       |
+| `TURN_SIDEWAYS`         | A side view was requested, but the person isn't side-on.                  |
+| `ARMS_AWAY_FROM_BODY`   | The arms touch the torso, which distorts the widths.                      |
+| `STAND_FEET_APART`      | The legs touch, so the inseam can't be measured.                          |
+| `STAND_STRAIGHT`        | The torso leans to one side.                                              |
+| `HOLD_STILL`            | The measurements vary too much between frames (from `capture()`).         |
+| `CHECK_HEIGHT`          | The entered height is implausible, or doesn't match what the camera sees. |
+
+`capture()` skips frames with `FULL_BODY_NOT_VISIBLE`, `STEP_BACK`, `FACE_CAMERA`, `TURN_SIDEWAYS`, `ARMS_AWAY_FROM_BODY` or `STAND_STRAIGHT`.
 
 ## API
 
@@ -172,27 +237,46 @@ A measurement is left out when the body parts it needs aren't visible, rather th
 
 Loads the model and resolves with a `BodyMeasurer`, or with a `MODEL_LOAD_FAILED` error.
 
-| Option                       | Default  | Description                                                                  |
-| ---------------------------- | -------- | ---------------------------------------------------------------------------- |
-| `model`                      | `"full"` | `"lite"` (fastest), `"full"` or `"heavy"` (most accurate).                   |
-| `modelAssetPath`             | –        | URL of a `.task` model file. Overrides `model`.                              |
-| `wasmBaseUrl`                | jsDelivr | Folder with the MediaPipe WebAssembly files.                                 |
-| `delegate`                   | `"GPU"`  | `"GPU"` falls back to `"CPU"` automatically when WebGL isn't available.      |
-| `segmentation`               | `true`   | Needed for chest, waist and hip widths, inseam and the most accurate height. |
-| `minLandmarkVisibility`      | `0.5`    | Landmarks less visible than this are ignored.                                |
-| `minPoseDetectionConfidence` | `0.5`    | Minimum confidence for detecting a person.                                   |
-| `minPosePresenceConfidence`  | `0.5`    | Minimum confidence that the person is still present.                         |
-| `minTrackingConfidence`      | `0.5`    | Minimum confidence to keep tracking between frames.                          |
+| Option                       | Default              | Description                                                                              |
+| ---------------------------- | -------------------- | ---------------------------------------------------------------------------------------- |
+| `model`                      | `"full"`             | `"lite"` (fastest), `"full"` or `"heavy"` (most accurate).                               |
+| `modelAssetPath`             | –                    | URL of a `.task` model file. Overrides `model`.                                          |
+| `wasmBaseUrl`                | jsDelivr             | Folder with the MediaPipe WebAssembly files.                                             |
+| `delegate`                   | `"GPU"`              | `"GPU"` falls back to `"CPU"` automatically when WebGL isn't available.                  |
+| `segmentation`               | `true`               | Needed for torso widths and depths, circumferences, inseam and the most accurate height. |
+| `calibration`                | `{ method: "auto" }` | How pixels become centimetres. See [Calibration](#calibration).                          |
+| `unit`                       | `"cm"`               | `"cm"` or `"in"` for calibrated measurements.                                            |
+| `view`                       | `"front"`            | Default view for `measure()`, `start()` and `capture()`.                                 |
+| `minLandmarkVisibility`      | `0.5`                | Landmarks less visible than this are ignored.                                            |
+| `minPoseDetectionConfidence` | `0.5`                | Minimum confidence for detecting a person.                                               |
+| `minPosePresenceConfidence`  | `0.5`                | Minimum confidence that the person is still present.                                     |
+| `minTrackingConfidence`      | `0.5`                | Minimum confidence to keep tracking between frames.                                      |
 
 ### `BodyMeasurer`
 
-| Member                                       | Description                                                                                                                      |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `measure(frame, timestampMs?)`               | Measures one video, image, canvas, `ImageBitmap`, `ImageData` or `VideoFrame`. Runs synchronously and returns a `MeasureResult`. |
-| `start(video, onResult, { minIntervalMs }?)` | Measures every new video frame, or at most every `minIntervalMs`, until `stop()`.                                                |
-| `stop()`                                     | Stops the loop started by `start()`.                                                                                             |
-| `dispose()`                                  | Stops and releases the model.                                                                                                    |
-| `delegate`                                   | `"GPU"` or `"CPU"`: the delegate actually in use.                                                                                |
+| Member                                             | Description                                                                                                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `measure(frame, timestampMs?, { view }?)`          | Measures one video, image, canvas, `ImageBitmap`, `ImageData` or `VideoFrame`. Runs synchronously and returns a `MeasureResult`. |
+| `start(video, onResult, { minIntervalMs, view }?)` | Measures every new video frame, or at most every `minIntervalMs`, until `stop()`.                                                |
+| `capture(video, options?)`                         | Resolves with a `CaptureResult` once `frames` consecutive good frames vary by at most `maxVariation`. See below.                 |
+| `setCalibration(calibration)`                      | Changes the calibration for the following frames.                                                                                |
+| `stop()`                                           | Stops `start()`, or ends a running `capture()` with `CAPTURE_ABORTED`.                                                           |
+| `dispose()`                                        | Stops and releases the model.                                                                                                    |
+| `delegate`                                         | `"GPU"` or `"CPU"`: the delegate actually in use.                                                                                |
+
+`capture()` options:
+
+| Option          | Default           | Description                                                                         |
+| --------------- | ----------------- | ----------------------------------------------------------------------------------- |
+| `view`          | measurer's `view` | `"front"` or `"side"`.                                                              |
+| `frames`        | `30`              | Consecutive good frames to combine.                                                 |
+| `maxVariation`  | `0.05`            | Maximum coefficient of variation (standard deviation / mean) for every measurement. |
+| `timeoutMs`     | `15000`           | Then resolves with `CAPTURE_UNSTABLE` or `CAPTURE_TIMEOUT`.                         |
+| `minIntervalMs` | `0`               | Minimum time between measured frames.                                               |
+| `signal`        | –                 | Aborting resolves with `CAPTURE_ABORTED`.                                           |
+| `onFrame`       | –                 | Called with each frame's `MeasureResult`, for live feedback.                        |
+
+A successful `CaptureResult` has the combined `measurements` (trimmed means), their `variation`, `confidence`, `calibration`, `view` and the number of `frames`.
 
 ### `MeasureResult`
 
@@ -201,8 +285,11 @@ type MeasureResult = MeasureSuccess | ErrorResult;
 
 interface MeasureSuccess {
   success: true;
+  view: "front" | "side";
   measurements: Partial<Record<MeasurementName, Measurement>>;
   confidence: number; // Median of the measurement confidences.
+  calibration: { method: CalibrationMethod; cmPerPixel?: number; confidence: number };
+  guidance: GuidanceCode[]; // Empty when the pose and framing look good.
   landmarks: Landmark[]; // 33 landmarks, normalized to [0, 1]. Index them with LANDMARK.
   overlay: Partial<Record<MeasurementName, Point[]>>; // Where each measurement was taken, in frame pixels.
   frameWidth: number;
@@ -212,7 +299,7 @@ interface MeasureSuccess {
 
 interface Measurement {
   value: number;
-  unit: "px" | "cm" | "in";
+  unit: "cm" | "in" | "px";
   confidence: number; // 0–1
   method: "silhouette" | "landmarks" | "estimated";
 }
@@ -222,7 +309,14 @@ Check `result.success`, or use `isErrorResult(result)`, to narrow the union.
 
 ### `analyzePose(frame, options?)`
 
-The model-independent core. Pass the frame size, the 33 normalized landmarks and, optionally, a segmentation mask (`{ data, width, height }` with one 0–1 value per pixel). You get the same `MeasureResult` back. Use it with your own MediaPipe setup, in a worker, or with recorded landmark data.
+The model-independent core. Pass the frame size, the 33 normalized landmarks and, optionally, the world landmarks (for calibration) and a segmentation mask (`{ data, width, height }` with one 0–1 value per pixel). It takes the same `view`, `calibration`, `unit` and `minLandmarkVisibility` options and returns the same `MeasureResult`. Use it with your own MediaPipe setup, in a worker, or with recorded landmark data.
+
+### Utilities
+
+- `combineViews(front, side?)` merges front and side measurements and computes circumferences.
+- `aggregateResults(results)` combines several successful `MeasureResult`s into trimmed means with their variation. `capture()` uses it.
+- `ellipsePerimeter(width, depth)` is Ramanujan's approximation of an ellipse's perimeter.
+- `CM_PER_INCH` is `2.54`.
 
 ### Camera helpers
 
@@ -267,27 +361,31 @@ interface ErrorResult {
   code: ErrorCode;
   message: string; // Human-readable, safe to show to users.
   cause?: unknown; // The underlying error, when there is one.
+  guidance?: GuidanceCode[]; // What the person can change, when known.
 }
 ```
 
-| Code                             | Meaning                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------- |
-| `CAMERA_INSECURE_CONTEXT`        | The page isn't served over HTTPS or localhost.                                   |
-| `CAMERA_UNSUPPORTED`             | The browser has no camera API.                                                   |
-| `CAMERA_PERMISSION_DENIED`       | The user or browser policy blocked camera access.                                |
-| `CAMERA_NOT_FOUND`               | No camera is connected.                                                          |
-| `CAMERA_NOT_READABLE`            | The camera is in use by another app, or a hardware error occurred.               |
-| `CAMERA_CONSTRAINTS_UNSATISFIED` | No camera supports the requested resolution or facing mode.                      |
-| `CAMERA_PLAYBACK_FAILED`         | The stream started but the video element couldn't play it.                       |
-| `CAMERA_TIMEOUT`                 | The stream didn't start within `timeoutMs`.                                      |
-| `CAMERA_ABORTED`                 | Setup was cancelled via `signal`, or superseded by another `setupCamera()` call. |
-| `CAMERA_ERROR`                   | Any other camera failure. See `cause`.                                           |
-| `MODEL_LOAD_FAILED`              | The runtime or the model couldn't be loaded. See `cause`.                        |
-| `MEASURER_DISPOSED`              | `measure()` was called after `dispose()`.                                        |
-| `FRAME_NOT_READY`                | The frame has no image data yet, for example a video that hasn't started.        |
-| `DETECTION_FAILED`               | MediaPipe threw an error. See `cause`.                                           |
-| `PERSON_NOT_DETECTED`            | Nobody was found in the frame.                                                   |
-| `KEYPOINTS_NOT_VISIBLE`          | A person was found, but the shoulders and hips aren't all visible.               |
+| Code                             | Meaning                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------- |
+| `CAMERA_INSECURE_CONTEXT`        | The page isn't served over HTTPS or localhost.                                     |
+| `CAMERA_UNSUPPORTED`             | The browser has no camera API.                                                     |
+| `CAMERA_PERMISSION_DENIED`       | The user or browser policy blocked camera access.                                  |
+| `CAMERA_NOT_FOUND`               | No camera is connected.                                                            |
+| `CAMERA_NOT_READABLE`            | The camera is in use by another app, or a hardware error occurred.                 |
+| `CAMERA_CONSTRAINTS_UNSATISFIED` | No camera supports the requested resolution or facing mode.                        |
+| `CAMERA_PLAYBACK_FAILED`         | The stream started but the video element couldn't play it.                         |
+| `CAMERA_TIMEOUT`                 | The stream didn't start within `timeoutMs`.                                        |
+| `CAMERA_ABORTED`                 | Setup was cancelled via `signal`, or superseded by another `setupCamera()` call.   |
+| `CAMERA_ERROR`                   | Any other camera failure. See `cause`.                                             |
+| `MODEL_LOAD_FAILED`              | The runtime or the model couldn't be loaded. See `cause`.                          |
+| `MEASURER_DISPOSED`              | The measurer was used after `dispose()`.                                           |
+| `FRAME_NOT_READY`                | The frame has no image data yet, for example a video that hasn't started.          |
+| `DETECTION_FAILED`               | MediaPipe threw an error. See `cause`.                                             |
+| `PERSON_NOT_DETECTED`            | Nobody was found in the frame.                                                     |
+| `KEYPOINTS_NOT_VISIBLE`          | A person was found, but the shoulders and hips aren't all visible.                 |
+| `CAPTURE_TIMEOUT`                | `capture()` didn't see enough good frames in time. `guidance` says why.            |
+| `CAPTURE_UNSTABLE`               | `capture()` saw good frames, but their measurements kept changing.                 |
+| `CAPTURE_ABORTED`                | `capture()` was stopped, aborted, or replaced by `start()` or another `capture()`. |
 
 ## Privacy
 

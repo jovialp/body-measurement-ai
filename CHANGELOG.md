@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1.0
+
+### Minor Changes
+
+- Real-world units, side views, circumferences, stable captures and pose guidance.
+
+  - **Calibration.** Measurements are now converted to centimetres by default (`unit: "in"` for inches). The default `calibration: { method: "auto" }` uses the user's height when `userHeightCm` is given, and MediaPipe's metric world landmarks otherwise. When both are available, the world landmarks cross-check the entered height. `reference-object` calibration uses an object of known length in the frame, and `{ method: "none" }` keeps the previous pixel values. Every result reports the `calibration` it used. `measurer.setCalibration()` changes it at runtime.
+  - **Side view.** With `view: "side"`, the measurer returns `chestDepth`, `waistDepth` and `hipDepth`.
+  - **Circumferences.** `combineViews(front, side)` turns front widths and side depths into `chestCircumference`, `waistCircumference` and `hipCircumference` (ellipse model). Front-view results include estimated circumferences, with lower confidence.
+  - **`measurer.capture(video, options)`** waits for consecutive good frames that agree with each other and resolves with their trimmed means. New error codes: `CAPTURE_TIMEOUT`, `CAPTURE_UNSTABLE`, `CAPTURE_ABORTED`. `aggregateResults()` exposes the aggregation.
+  - **Guidance.** Every result has `guidance` codes: `FULL_BODY_NOT_VISIBLE`, `STEP_BACK`, `STEP_CLOSER`, `FACE_CAMERA`, `TURN_SIDEWAYS`, `ARMS_AWAY_FROM_BODY`, `STAND_FEET_APART`, `STAND_STRAIGHT`, `HOLD_STILL` and `CHECK_HEIGHT`. Error results can include them too.
+  - `measure()` accepts `{ view }`, and `start()` accepts `view`.
+  - `MeasurementName` has six new names. Code that builds a complete `Record<MeasurementName, …>` needs the new keys, or `Partial<Record<MeasurementName, …>>`.
+  - Adds an accuracy benchmark harness (`benchmark/`) for comparing results with tape measurements.
+
+  If you relied on pixel values, pass `calibration: { method: "none" }`.
+
 ## 2.0.0
 
 ### Major Changes

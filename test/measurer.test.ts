@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { syntheticFrame } from "./fixtures/synthetic-body.js";
 
 const mediapipe = vi.hoisted(() => ({
@@ -29,8 +29,7 @@ function cpuMask(data: ArrayLike<number>, width: number, height: number) {
   return { width, height, hasFloat32Array: () => true, getAsFloat32Array: vi.fn(() => data) };
 }
 
-function poseOutput(): Output {
-  const { frame } = syntheticFrame();
+function poseOutput(frame = syntheticFrame().frame): Output {
   const mask = frame.mask as NonNullable<typeof frame.mask>;
   return {
     landmarks: [frame.landmarks.map((landmark) => ({ ...landmark, presence: 0.99 }))],
@@ -50,9 +49,32 @@ function fakeLandmarker(output: Output) {
 
 const canvas = { width: 500, height: 800 } as HTMLCanvasElement;
 
+/** A playing video whose frames are delivered by calling `nextFrame()`. */
+function fakeVideo() {
+  const callbacks: Array<(now: number) => void> = [];
+  const raw = {
+    videoWidth: 500,
+    videoHeight: 800,
+    readyState: 4,
+    currentTime: 0,
+    requestVideoFrameCallback: vi.fn((callback: (now: number) => void) => callbacks.push(callback)),
+    cancelVideoFrameCallback: vi.fn(),
+  };
+  let now = 0;
+  const nextFrame = () => {
+    now += 33;
+    callbacks[callbacks.length - 1](now);
+  };
+  return { video: raw as unknown as HTMLVideoElement, raw, callbacks, nextFrame };
+}
+
 beforeEach(() => {
   mediapipe.forVisionTasks.mockClear();
   mediapipe.createFromOptions.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("createBodyMeasurer", () => {
@@ -116,8 +138,9 @@ describe("BodyMeasurer", () => {
       frameWidth: 500,
       frameHeight: 800,
       timestampMs: 1000,
+      calibration: { method: "world-landmarks" },
     });
-    expect(result.success && result.measurements.waistWidth?.value).toBeCloseTo(112, -1);
+    expect(result.success && result.measurements.waistWidth?.value).toBeCloseTo(28, 0);
   });
 
   it("reads GPU-backed masks through a clone", async () => {
@@ -136,7 +159,7 @@ describe("BodyMeasurer", () => {
 
     const result = measurer.measure(canvas);
 
-    expect(result.success && result.measurements.waistWidth?.value).toBeCloseTo(112, -1);
+    expect(result.success && result.measurements.waistWidth?.value).toBeCloseTo(28, 0);
     expect(gpuMask.getAsFloat32Array).not.toHaveBeenCalled();
     expect(clone.close).toHaveBeenCalledOnce();
   });
@@ -174,28 +197,24 @@ describe("BodyMeasurer", () => {
 
   it("measures each new video frame until stopped", async () => {
     const { measurer } = await create();
-    const callbacks: Array<(now: number) => void> = [];
-    const video = {
-      videoWidth: 500,
-      videoHeight: 800,
-      readyState: 4,
-      currentTime: 0,
-      requestVideoFrameCallback: vi.fn((callback: (now: number) => void) =>
-        callbacks.push(callback),
-      ),
-      cancelVideoFrameCallback: vi.fn(),
-    };
+    const { video, raw, callbacks, nextFrame } = fakeVideo();
     const onResult = vi.fn();
 
-    measurer.start(video as unknown as HTMLVideoElement, onResult);
-    callbacks[0](16);
-    callbacks[1](33);
+    measurer.start(video, onResult);
+    nextFrame();
+    nextFrame();
     expect(onResult).toHaveBeenCalledTimes(2);
 
     measurer.stop();
-    expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(3);
-    callbacks[2](50);
+    expect(raw.cancelVideoFrameCallback).toHaveBeenCalledWith(3);
+    callbacks[2](100);
     expect(onResult).toHaveBeenCalledTimes(2);
+  });
+
+  it("applies setCalibration to the following frames", async () => {
+    const { measurer } = await create();
+    measurer.setCalibration({ userHeightCm: 175 });
+    expect(measurer.measure(canvas)).toMatchObject({ calibration: { method: "user-height" } });
   });
 
   it("releases the model on dispose", async () => {
@@ -203,5 +222,78 @@ describe("BodyMeasurer", () => {
     measurer.dispose();
     expect(landmarker.close).toHaveBeenCalledOnce();
     expect(measurer.measure(canvas)).toMatchObject({ code: "MEASURER_DISPOSED" });
+  });
+});
+
+describe("BodyMeasurer.capture", () => {
+  async function create(...outputs: Output[]) {
+    let call = 0;
+    const landmarker = {
+      detectForVideo: vi.fn((_frame: unknown, _timestamp: number, callback: (o: Output) => void) =>
+        callback(outputs[call++ % outputs.length]),
+      ),
+      close: vi.fn(),
+    };
+    mediapipe.createFromOptions.mockResolvedValueOnce(landmarker);
+    return (await createBodyMeasurer()) as BodyMeasurer;
+  }
+
+  it("combines consecutive good frames once they agree", async () => {
+    const measurer = await create(poseOutput());
+    const { video, nextFrame } = fakeVideo();
+    const onFrame = vi.fn();
+
+    const pending = measurer.capture(video, { frames: 5, onFrame });
+    for (let i = 0; i < 5; i++) nextFrame();
+
+    const result = await pending;
+    expect(result).toMatchObject({ success: true, view: "front", frames: 5 });
+    expect(result.success && result.measurements.waistWidth?.value).toBeCloseTo(28, 0);
+    expect(onFrame).toHaveBeenCalledTimes(5);
+  });
+
+  it("skips frames with blocking guidance and times out with that guidance", async () => {
+    vi.useFakeTimers();
+    const measurer = await create(poseOutput(syntheticFrame({}, { armAngleDeg: 3 }).frame));
+    const { video, nextFrame } = fakeVideo();
+
+    const pending = measurer.capture(video, { frames: 3, timeoutMs: 1000 });
+    for (let i = 0; i < 5; i++) nextFrame();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(pending).resolves.toMatchObject({
+      success: false,
+      code: "CAPTURE_TIMEOUT",
+      guidance: expect.arrayContaining(["ARMS_AWAY_FROM_BODY"]) as string[],
+    });
+  });
+
+  it("reports measurements that keep changing", async () => {
+    vi.useFakeTimers();
+    const measurer = await create(
+      poseOutput(),
+      poseOutput(syntheticFrame({ waistWidthCm: 34 }).frame),
+    );
+    const { video, nextFrame } = fakeVideo();
+
+    const pending = measurer.capture(video, { frames: 4, timeoutMs: 1000 });
+    for (let i = 0; i < 8; i++) nextFrame();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(pending).resolves.toMatchObject({
+      code: "CAPTURE_UNSTABLE",
+      guidance: ["HOLD_STILL"],
+    });
+  });
+
+  it("resolves with CAPTURE_ABORTED when stopped", async () => {
+    const measurer = await create(poseOutput());
+    const { video, raw } = fakeVideo();
+
+    const pending = measurer.capture(video);
+    measurer.stop();
+
+    await expect(pending).resolves.toMatchObject({ code: "CAPTURE_ABORTED" });
+    expect(raw.cancelVideoFrameCallback).toHaveBeenCalled();
   });
 });
