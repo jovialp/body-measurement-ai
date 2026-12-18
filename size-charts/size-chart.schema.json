@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/jovialp/body-measurement-ai/master/size-charts/size-chart.schema.json",
+  "title": "Size chart",
+  "description": "Body measurement ranges for each size of a garment, as used by recommendSize() in body-measurement-ai. Each range's min must be smaller than its max, and size labels must be unique; validateSizeChart() checks both.",
+  "type": "object",
+  "required": ["name", "unit", "sizes"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "minLength": 1 },
+    "garment": {
+      "type": "string",
+      "description": "What the chart is for, such as \"tops\" or \"trousers\"."
+    },
+    "unit": {
+      "enum": ["cm", "in"],
+      "description": "Unit of every range in the chart."
+    },
+    "sizes": {
+      "type": "array",
+      "description": "Sizes from smallest to largest.",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/size" }
+    }
+  },
+  "$defs": {
+    "range": {
+      "type": "object",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": { "type": "number" },
+        "max": { "type": "number" }
+      }
+    },
+    "size": {
+      "type": "object",
+      "required": ["label", "measurements"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "measurements": {
+          "type": "object",
+          "description": "Body measurements this size is made for. chest, waist and hip are circumferences.",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "height": { "$ref": "#/$defs/range" },
+            "chest": { "$ref": "#/$defs/range" },
+            "waist": { "$ref": "#/$defs/range" },
+            "hip": { "$ref": "#/$defs/range" },
+            "inseam": { "$ref": "#/$defs/range" },
+            "shoulderWidth": { "$ref": "#/$defs/range" },
+            "armLength": { "$ref": "#/$defs/range" }
+          }
+        }
+      }
+    }
+  }
+}

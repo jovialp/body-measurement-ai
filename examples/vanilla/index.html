@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>body-measurement-ai demo</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>body-measurement-ai</h1>
+      <p>
+        Estimates body measurements from your camera. Everything runs in this browser; no video is
+        uploaded. The values are estimates, not tape measurements.
+      </p>
+    </header>
+
+    <main>
+      <section class="controls" aria-label="Controls">
+        <label>
+          Your height (cm)
+          <input id="height" type="number" min="50" max="250" step="1" placeholder="optional" />
+        </label>
+        <label>
+          Units
+          <select id="unit">
+            <option value="cm">Centimetres</option>
+            <option value="in">Inches</option>
+          </select>
+        </label>
+        <button id="start" type="button">Start camera</button>
+        <button id="capture-front" type="button" disabled>Capture front</button>
+        <button id="capture-side" type="button" disabled>Capture side</button>
+        <label class="file">
+          Measure a photo
+          <input id="photo" type="file" accept="image/*" />
+        </label>
+      </section>
+
+      <p id="status" role="status">Enter your height for better results, then start the camera.</p>
+
+      <div class="stage">
+        <video id="video" muted playsinline></video>
+        <canvas id="canvas" aria-label="Camera view with measurement overlay"></canvas>
+      </div>
+
+      <section aria-labelledby="results-title">
+        <h2 id="results-title">Measurements</h2>
+        <table aria-label="Measurements">
+          <thead>
+            <tr>
+              <th scope="col">Measurement</th>
+              <th scope="col">Value</th>
+              <th scope="col">Confidence</th>
+              <th scope="col">Method</th>
+            </tr>
+          </thead>
+          <tbody id="results"></tbody>
+        </table>
+        <p id="size"></p>
+      </section>
+    </main>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

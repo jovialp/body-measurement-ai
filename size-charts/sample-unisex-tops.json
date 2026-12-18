@@ -1,0 +1,56 @@
+{
+  "$schema": "./size-chart.schema.json",
+  "name": "Sample unisex T-shirt (illustrative, not a real brand's chart)",
+  "garment": "tops",
+  "unit": "cm",
+  "sizes": [
+    {
+      "label": "XS",
+      "measurements": {
+        "chest": { "min": 80, "max": 86 },
+        "waist": { "min": 64, "max": 70 },
+        "hip": { "min": 84, "max": 90 }
+      }
+    },
+    {
+      "label": "S",
+      "measurements": {
+        "chest": { "min": 86, "max": 94 },
+        "waist": { "min": 70, "max": 78 },
+        "hip": { "min": 90, "max": 98 }
+      }
+    },
+    {
+      "label": "M",
+      "measurements": {
+        "chest": { "min": 94, "max": 102 },
+        "waist": { "min": 78, "max": 86 },
+        "hip": { "min": 98, "max": 106 }
+      }
+    },
+    {
+      "label": "L",
+      "measurements": {
+        "chest": { "min": 102, "max": 110 },
+        "waist": { "min": 86, "max": 94 },
+        "hip": { "min": 106, "max": 114 }
+      }
+    },
+    {
+      "label": "XL",
+      "measurements": {
+        "chest": { "min": 110, "max": 118 },
+        "waist": { "min": 94, "max": 104 },
+        "hip": { "min": 114, "max": 122 }
+      }
+    },
+    {
+      "label": "XXL",
+      "measurements": {
+        "chest": { "min": 118, "max": 128 },
+        "waist": { "min": 104, "max": 116 },
+        "hip": { "min": 122, "max": 132 }
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "body-measurement-ai-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "body-measurement-ai": "file:../.."
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "vite": "^8.4.4"
+  }
+}

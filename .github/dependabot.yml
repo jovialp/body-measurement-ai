@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      development:
+        dependency-type: development
+  - package-ecosystem: npm
+    directories:
+      - /examples/vanilla
+      - /examples/nextjs
+    schedule:
+      interval: monthly
+    ignore:
+      # Installed from this repository.
+      - dependency-name: body-measurement-ai
+    groups:
+      examples:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

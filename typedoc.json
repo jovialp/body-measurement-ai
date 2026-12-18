@@ -1,0 +1,23 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "body-measurement-ai",
+  "entryPoints": ["src/index.ts", "src/react/index.ts"],
+  "tsconfig": "tsconfig.build.json",
+  "out": "docs/api",
+  "readme": "none",
+  "includeVersion": true,
+  "excludePrivate": true,
+  "excludeInternal": true,
+  "sort": ["kind", "alphabetical"],
+  "navigationLinks": {
+    "Demo": "https://jovialp.github.io/body-measurement-ai/",
+    "GitHub": "https://github.com/jovialp/body-measurement-ai"
+  },
+  "validation": {
+    "notExported": true,
+    "invalidLink": true,
+    "rewrittenLink": true,
+    "unusedMergeModuleWith": true
+  },
+  "treatWarningsAsErrors": true
+}
