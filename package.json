@@ -1,13 +1,27 @@
 {
   "name": "body-measurement-ai",
-  "version": "1.0.1",
-  "description": "AI model to capture body measurements and determine clothing size",
+  "version": "1.1.0",
+  "description": "Estimate body measurements (shoulder width, hip width, height) in pixels from a webcam feed with TensorFlow.js PoseNet",
+  "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "build": "tsc",
-    "start": "http-server"
+    "prepublishOnly": "npm run build"
   },
+  "keywords": [
+    "body-measurement",
+    "pose-estimation",
+    "posenet",
+    "tensorflowjs",
+    "webcam",
+    "react",
+    "nextjs"
+  ],
   "author": "Jovial P Thomas (https://github.com/jovialp) (https://www.jovialp.com/)",
   "license": "MIT",
   "dependencies": {
@@ -20,7 +34,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/jovialp/body-measurement-ai.git"
+    "url": "git+https://github.com/jovialp/body-measurement-ai.git"
   },
   "bugs": {
     "url": "https://github.com/jovialp/body-measurement-ai/issues"
