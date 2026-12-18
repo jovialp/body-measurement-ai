@@ -1,7 +1,17 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
+## 2.0.0
+
+### Major Changes
+
+- Replace TensorFlow.js PoseNet with MediaPipe Pose Landmarker and introduce an API that doesn't depend on the model. See the [migration guide](https://github.com/jovialp/body-measurement-ai/blob/master/docs/migration-v2.md).
+
+  - `createBodyMeasurer()` returns a measurer with `measure()`, `start()`, `stop()` and `dispose()`. It replaces `loadPosenet()` and `detectPose()`.
+  - Seven measurements: `height` (now top of the head to the floor), `shoulderWidth`, silhouette-based `chestWidth`, `waistWidth` and `hipWidth`, `inseam` and `armLength`. Each one has a `confidence` and a `method`, and comes with overlay points.
+  - Results are a discriminated union on `success`, and `ErrorResult.code` is always set. New error codes: `FRAME_NOT_READY` and `MEASURER_DISPOSED`.
+  - `analyzePose()` exposes the model-independent measurement core.
+  - MediaPipe loads lazily, with configurable runtime and model URLs and a GPU delegate that falls back to the CPU. `@tensorflow/tfjs` and `@tensorflow-models/posenet` are no longer dependencies.
+  - The package now has an `exports` map and `"sideEffects": false`.
 
 ## [1.1.0] - 2026-12-16
 

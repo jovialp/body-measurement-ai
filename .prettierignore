@@ -1,0 +1,8 @@
+dist/
+coverage/
+docs/api/
+package-lock.json
+examples/**/node_modules/
+examples/**/dist/
+examples/**/.next/
+examples/**/package-lock.json
