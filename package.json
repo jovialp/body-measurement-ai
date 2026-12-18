@@ -12,11 +12,11 @@
   "license": "MIT",
   "dependencies": {
     "@tensorflow-models/posenet": "^2.2.2",
-    "@tensorflow/tfjs": "^4.21.0"
+    "@tensorflow/tfjs": "^4.22.0"
   },
   "devDependencies": {
-    "typescript": "^5.6.2",
-    "@types/react": "^18.3.8"
+    "@types/react": "^19.3.4",
+    "typescript": "^7.0.2"
   },
   "repository": {
     "type": "git",
