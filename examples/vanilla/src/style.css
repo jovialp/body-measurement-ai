@@ -1,0 +1,70 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 64rem;
+  padding: 1rem;
+}
+
+header p {
+  color: GrayText;
+}
+
+.controls {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.controls label {
+  display: grid;
+  font-size: 0.875rem;
+  gap: 0.25rem;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+}
+
+#status {
+  font-weight: 600;
+  min-height: 1.5em;
+}
+
+#status.error {
+  color: #c62828;
+}
+
+.stage video {
+  display: none;
+}
+
+.stage canvas {
+  background: #111;
+  border-radius: 0.5rem;
+  max-height: 70vh;
+  max-width: 100%;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  padding: 0.4rem;
+  text-align: left;
+}
+
+#size {
+  font-size: 1.125rem;
+}

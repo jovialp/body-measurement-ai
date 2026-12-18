@@ -1,3 +1,10 @@
+/**
+ * Body measurements from a camera, in the browser. {@link createBodyMeasurer} runs MediaPipe Pose
+ * Landmarker on a video and measures every frame, {@link combineViews} turns front and side
+ * captures into circumferences, and {@link recommendSize} maps the result onto a size chart.
+ *
+ * @module body-measurement-ai
+ */
 export { aggregateResults, type MeasurementSummary } from "./aggregate.js";
 export { CM_PER_INCH } from "./calibration.js";
 export { type CameraOptions, setupCamera, stopCamera } from "./camera.js";
@@ -23,4 +30,18 @@ export {
   POSE_MODEL_URLS,
   type PoseModel,
 } from "./mediapipe.js";
+export { SAMPLE_SIZE_CHART } from "./size-charts.js";
+export {
+  type DimensionFit,
+  type Fit,
+  recommendSize,
+  type SizeChart,
+  type SizeChartDimension,
+  type SizeChartSize,
+  type SizeRange,
+  type SizeRecommendation,
+  type SizeRecommendationOptions,
+  type SizeRecommendationResult,
+  validateSizeChart,
+} from "./sizing.js";
 export type * from "./types.js";

@@ -1,19 +1,23 @@
 # Body Measurement AI
 
-`body-measurement-ai` estimates body measurements from a webcam feed, entirely in the browser. It uses [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) to find 33 body landmarks and a person-segmentation mask. From those it measures height, shoulder, chest, waist and hip widths, body depths, chest, waist and hip circumferences, inseam and arm length, in centimetres or inches. It works with any front-end stack, including React and Next.js.
+`body-measurement-ai` estimates body measurements from a webcam feed, entirely in the browser. It uses [MediaPipe Pose Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker) to find 33 body landmarks and a person-segmentation mask. From those it measures height, shoulder, chest, waist and hip widths, body depths, chest, waist and hip circumferences, inseam and arm length, in centimetres or inches. It can then suggest a size from a garment's size chart. It works with any front-end stack, and has a React hook that also works in Next.js.
 
 > [!IMPORTANT]
 > These are estimates from a single camera. Their accuracy hasn't been validated against tape measurements of real people yet. The [benchmark](./benchmark/README.md) describes how to measure it. Show users the confidence, and let them correct the values.
+
+**[Demo](https://jovialp.github.io/body-measurement-ai/)** · [API reference](https://jovialp.github.io/body-measurement-ai/api/) · [Examples](#examples) · [Troubleshooting](./docs/troubleshooting.md)
 
 ## Features
 
 - **Real units.** Calibrate with the user's height, with MediaPipe's metric 3D landmarks (no input needed), or with an object of known size, such as a bank card.
 - **Silhouette-based widths and depths.** Torso widths and depths come from the segmentation mask, not from the distance between joints.
 - **Circumferences.** Combine a front and a side capture to get chest, waist and hip circumferences.
+- **Size recommendations.** `recommendSize()` maps the measurements onto a size chart, with a fit preference and a confidence. Charts are plain JSON, with a published schema.
+- **React hook.** `useBodyMeasurement()` runs the camera and the model for a component, and cleans up after it, including under StrictMode.
 - **Stable captures.** `capture()` waits for consecutive good frames that agree with each other, then combines them.
 - **Pose guidance.** Every result says what the person should change: step back, face the camera, move the arms away from the body, and so on.
 - **Confidence per measurement**, plus the method used (`silhouette`, `landmarks` or `estimated`) and overlay points that show where each one was taken.
-- **On-device.** Video frames never leave the browser.
+- **On-device.** Video frames never leave the browser. See [privacy](./docs/privacy.md) for the requests that MediaPipe makes.
 - **No exceptions** for expected failures. Functions return results with a machine-readable error `code`.
 - **Model-independent core.** `analyzePose()` turns landmarks and a mask into measurements, so you can run your own pose pipeline.
 
@@ -25,12 +29,12 @@ npm install body-measurement-ai
 
 ## Requirements
 
-| Requirement    | Details                                                                                                                                                                                              |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser        | Chrome/Edge 91+, Firefox 89+, Safari 16.4+. MediaPipe's runtime needs WebAssembly SIMD. WebGL2 is used when available, with an automatic CPU fallback.                                               |
-| Secure context | Browsers only allow camera access over HTTPS, or `http://localhost` during development.                                                                                                              |
-| Network        | The first `createBodyMeasurer()` call downloads the MediaPipe runtime (about 15 MB) and a model (6–31 MB). Browsers cache both. See [hosting the files yourself](#hosting-the-model-files-yourself). |
-| Modules        | ESM only. Use a bundler (Next.js, Vite, webpack, …) or native `import`.                                                                                                                              |
+| Requirement    | Details                                                                                                                                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Browser        | Chrome/Edge 91+, Firefox 89+, Safari 16.4+. MediaPipe's runtime needs WebAssembly SIMD. WebGL2 is used when available, with an automatic CPU fallback. See [browser support](./docs/browser-support.md).                                                                             |
+| Secure context | Browsers only allow camera access over HTTPS, or `http://localhost` during development.                                                                                                                                                                                              |
+| Network        | The first `createBodyMeasurer()` call downloads the MediaPipe runtime (about 15 MB) and a model (6–31 MB). Browsers cache both. See [hosting the files yourself](#hosting-the-model-files-yourself). MediaPipe also sends usage metrics to Google. See [privacy](./docs/privacy.md). |
+| Modules        | ESM only. Use a bundler (Next.js, Vite, webpack, …) or native `import`.                                                                                                                                                                                                              |
 
 ## Quick start
 
@@ -80,96 +84,103 @@ console.log(body.chestCircumference, body.waistCircumference, body.hipCircumfere
 
 Without a side view, `combineViews()` (and every front-view result) still estimates circumferences from the widths and typical body proportions. Those come with `method: "estimated"` and a lower confidence.
 
+## Size recommendations
+
+`recommendSize()` compares the measurements with a size chart and picks the best size:
+
+```ts
+import { combineViews, recommendSize, SAMPLE_SIZE_CHART } from "body-measurement-ai";
+
+const body = combineViews(front.measurements, side.success ? side.measurements : undefined);
+const size = recommendSize(body, SAMPLE_SIZE_CHART, { fit: "regular" });
+
+if (size.success) {
+  console.log(size.size, size.confidence); // For example "M" and 0.72.
+  for (const d of size.dimensions) console.log(d.dimension, d.measured, d.fit); // "waist", 81.5, "within"
+}
+```
+
+A chart lists body measurement ranges for each size, from smallest to largest. Chest, waist and hip are circumferences. The other dimensions are `height`, `inseam`, `shoulderWidth` and `armLength`.
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/jovialp/body-measurement-ai/master/size-charts/size-chart.schema.json",
+  "name": "Example T-shirt",
+  "unit": "cm",
+  "sizes": [
+    {
+      "label": "S",
+      "measurements": { "chest": { "min": 86, "max": 94 }, "waist": { "min": 70, "max": 78 } }
+    },
+    {
+      "label": "M",
+      "measurements": { "chest": { "min": 94, "max": 102 }, "waist": { "min": 78, "max": 86 } }
+    }
+  ]
+}
+```
+
+- Every chart dimension with a calibrated measurement counts, weighted by the measurement's confidence and by `weights`. By default, chest, waist and hip count twice as much as the others.
+- `fit` decides between sizes: `"slim"` prefers sizes where the body is near the top of each range, `"relaxed"` near the bottom.
+- The result has the `size`, a heuristic `confidence`, how each dimension compares with that size (`below`, `within` or `above`), and a `ranking` of every size.
+- `validateSizeChart(chart)` lists a chart's problems. The JSON schema is published as `body-measurement-ai/size-chart.schema.json`.
+
+`SAMPLE_SIZE_CHART` (also in [size-charts/](./size-charts)) is illustrative, not any brand's real chart. Use your garments' own charts.
+
 ## React / Next.js
+
+`useBodyMeasurement()` from `body-measurement-ai/react` starts the camera, loads the model and measures every frame. It releases everything when the component unmounts or `enabled` becomes `false`, and is safe under React StrictMode.
 
 ```tsx
 "use client"; // Next.js App Router: this component uses browser APIs.
 
-import { useEffect, useRef, useState } from "react";
-import {
-  createBodyMeasurer,
-  isErrorResult,
-  setupCamera,
-  stopCamera,
-  type MeasureResult,
-  type MeasurementName,
-} from "body-measurement-ai";
-
-const LABELS: Partial<Record<MeasurementName, string>> = {
-  height: "Height",
-  shoulderWidth: "Shoulder width",
-  chestWidth: "Chest width",
-  waistWidth: "Waist width",
-  hipWidth: "Hip width",
-  inseam: "Inseam",
-  armLength: "Arm length",
-  waistCircumference: "Waist (estimated)",
-};
+import { useBodyMeasurement } from "body-measurement-ai/react";
+import { useRef, useState } from "react";
 
 export default function BodyMeasurement() {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [result, setResult] = useState<MeasureResult | null>(null);
+  const [heightCm, setHeightCm] = useState(175);
+  const { status, result, error, capture } = useBodyMeasurement(videoRef, {
+    // Calibration changes apply to the running model, without reloading it.
+    measurer: { calibration: { userHeightCm: heightCm } },
+  });
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    // Aborting on cleanup keeps React StrictMode's double mount from leaking a camera stream.
-    const controller = new AbortController();
-    let dispose = () => {};
-
-    void (async () => {
-      const camera = await setupCamera(video, { signal: controller.signal });
-      if (isErrorResult(camera)) {
-        if (camera.code !== "CAMERA_ABORTED") setResult(camera);
-        return;
-      }
-
-      const measurer = await createBodyMeasurer();
-      if (isErrorResult(measurer)) {
-        if (!controller.signal.aborted) setResult(measurer);
-        return;
-      }
-      if (controller.signal.aborted) {
-        measurer.dispose();
-        return;
-      }
-
-      measurer.start(video, setResult, { minIntervalMs: 250 });
-      dispose = () => measurer.dispose();
-    })();
-
-    return () => {
-      controller.abort();
-      dispose();
-      stopCamera(video);
-    };
-  }, []);
+  async function captureFront() {
+    const front = await capture({ view: "front" });
+    if (front.success) console.log(front.measurements);
+  }
 
   return (
     <div>
+      <input type="number" value={heightCm} onChange={(e) => setHeightCm(e.target.valueAsNumber)} />
       <video ref={videoRef} autoPlay muted playsInline />
-      {result && !result.success && <p role="alert">{result.message}</p>}
-      {result?.success && (
-        <ul>
-          {(Object.keys(LABELS) as MeasurementName[]).map((name) => {
-            const measurement = result.measurements[name];
-            return (
-              measurement && (
-                <li key={name}>
-                  {LABELS[name]}: {Math.round(measurement.value)} {measurement.unit}
-                </li>
-              )
-            );
-          })}
-        </ul>
-      )}
+      <p role="status">{error?.message ?? (result && !result.success ? result.message : status)}</p>
+      <button type="button" disabled={status !== "running"} onClick={() => void captureFront()}>
+        Capture
+      </button>
+      {result?.success && <p>Waist width: {result.measurements.waistWidth?.value.toFixed(1)} cm</p>}
     </div>
   );
 }
 ```
 
-Keep `"use client"` at the top of any component that uses the camera. Importing `body-measurement-ai` is safe during server-side rendering, because MediaPipe is only loaded when `createBodyMeasurer()` runs.
+| Option          | Default           | Description                                                                                                       |
+| --------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `enabled`       | `true`            | `false` stops the camera and releases the model.                                                                  |
+| `camera`        | –                 | `setupCamera()` options. Changing them restarts the camera.                                                       |
+| `measurer`      | –                 | `createBodyMeasurer()` options. Changing them reloads the model, except `calibration`, which applies immediately. |
+| `minIntervalMs` | `100`             | Minimum time between live results.                                                                                |
+| `view`          | measurer's `view` | View for live results.                                                                                            |
+
+It returns `status` (`"idle"`, `"starting"`, `"running"`, `"capturing"` or `"error"`), the latest `result`, the `error` that stopped measuring, and `capture(options?)`. `capture()` pauses the live results, runs the measurer's `capture()`, then resumes them. Before `status` is `"running"`, it resolves with `MEASURER_NOT_READY`. Options are compared by value, so inline objects don't restart anything.
+
+The hook needs React 18 or later. In Next.js, keep `"use client"` at the top of any component that uses it. Importing `body-measurement-ai` is safe during server-side rendering, because MediaPipe is only loaded when `createBodyMeasurer()` runs, which the hook does in the browser.
+
+## Examples
+
+- **[Live demo](https://jovialp.github.io/body-measurement-ai/)**, deployed from `master`.
+- [examples/vanilla](./examples/vanilla): the demo's source. Plain TypeScript with Vite: live overlay, guidance, front and side capture, photo measurement and a size suggestion.
+- [examples/nextjs](./examples/nextjs): Next.js App Router with `useBodyMeasurement`, combining views and suggesting a size.
 
 ## Taking good measurements
 
@@ -216,22 +227,24 @@ The camera sees pixels, so a scale is needed to get centimetres. Pass `calibrati
 
 ## Guidance
 
-| Code                    | Meaning                                                                   |
-| ----------------------- | ------------------------------------------------------------------------- |
-| `FULL_BODY_NOT_VISIBLE` | The head or the feet aren't in the frame.                                 |
-| `STEP_BACK`             | The body touches the edge of the frame.                                   |
-| `STEP_CLOSER`           | The body is too small in the frame for precise measurements.              |
-| `FACE_CAMERA`           | A front view was requested, but the person isn't facing the camera.       |
-| `TURN_SIDEWAYS`         | A side view was requested, but the person isn't side-on.                  |
-| `ARMS_AWAY_FROM_BODY`   | The arms touch the torso, which distorts the widths.                      |
-| `STAND_FEET_APART`      | The legs touch, so the inseam can't be measured.                          |
-| `STAND_STRAIGHT`        | The torso leans to one side.                                              |
-| `HOLD_STILL`            | The measurements vary too much between frames (from `capture()`).         |
-| `CHECK_HEIGHT`          | The entered height is implausible, or doesn't match what the camera sees. |
+| Code                    | Meaning                                                                      |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `FULL_BODY_NOT_VISIBLE` | The head or the feet aren't in the frame.                                    |
+| `STEP_BACK`             | The body touches the edge of the frame.                                      |
+| `STEP_CLOSER`           | The body is too small in the frame for precise measurements.                 |
+| `FACE_CAMERA`           | A front view was requested, but the person isn't facing the camera.          |
+| `TURN_SIDEWAYS`         | A side view was requested, but the person isn't side-on.                     |
+| `ARMS_AWAY_FROM_BODY`   | The arms touch the torso, which distorts the widths.                         |
+| `STAND_FEET_APART`      | The legs touch, so the inseam can't be measured.                             |
+| `STAND_STRAIGHT`        | The torso leans to one side, the knees are bent or the legs are spread wide. |
+| `HOLD_STILL`            | The measurements vary too much between frames (from `capture()`).            |
+| `CHECK_HEIGHT`          | The entered height is implausible, or doesn't match what the camera sees.    |
 
 `capture()` skips frames with `FULL_BODY_NOT_VISIBLE`, `STEP_BACK`, `FACE_CAMERA`, `TURN_SIDEWAYS`, `ARMS_AWAY_FROM_BODY` or `STAND_STRAIGHT`.
 
 ## API
+
+Every export is listed in the [API reference](https://jovialp.github.io/body-measurement-ai/api/), generated from the source.
 
 ### `createBodyMeasurer(options?)`
 
@@ -318,6 +331,17 @@ The model-independent core. Pass the frame size, the 33 normalized landmarks and
 - `ellipsePerimeter(width, depth)` is Ramanujan's approximation of an ellipse's perimeter.
 - `CM_PER_INCH` is `2.54`.
 
+### Size charts
+
+- `recommendSize(measurements, chart, { fit, weights }?)` resolves with a `SizeRecommendation` or an `ErrorResult`. See [Size recommendations](#size-recommendations).
+- `validateSizeChart(chart)` returns a list of problems, empty for a valid chart.
+- `SAMPLE_SIZE_CHART` is an illustrative chart for demos and tests.
+- `body-measurement-ai/size-chart.schema.json` is the JSON schema for charts.
+
+### React
+
+- `useBodyMeasurement(video, options?)`, from `body-measurement-ai/react`. `video` is a ref or the element itself. See [React / Next.js](#react--nextjs).
+
 ### Camera helpers
 
 - `setupCamera(video, { width, height, facingMode, timeoutMs, signal }?)` starts the webcam, attaches it to `video` and plays it. It resolves with the video element or an `ErrorResult`. Aborting `signal` stops the stream.
@@ -351,6 +375,8 @@ script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net;
 connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com;
 ```
 
+This policy also blocks MediaPipe's [usage metrics](./docs/privacy.md#mediapipes-usage-metrics). To allow them, add `https://odml.pa.googleapis.com` to `connect-src`. See [troubleshooting](./docs/troubleshooting.md#content-security-policy) for more.
+
 ## Errors
 
 Expected failures resolve with an `ErrorResult` instead of throwing:
@@ -365,31 +391,46 @@ interface ErrorResult {
 }
 ```
 
-| Code                             | Meaning                                                                            |
-| -------------------------------- | ---------------------------------------------------------------------------------- |
-| `CAMERA_INSECURE_CONTEXT`        | The page isn't served over HTTPS or localhost.                                     |
-| `CAMERA_UNSUPPORTED`             | The browser has no camera API.                                                     |
-| `CAMERA_PERMISSION_DENIED`       | The user or browser policy blocked camera access.                                  |
-| `CAMERA_NOT_FOUND`               | No camera is connected.                                                            |
-| `CAMERA_NOT_READABLE`            | The camera is in use by another app, or a hardware error occurred.                 |
-| `CAMERA_CONSTRAINTS_UNSATISFIED` | No camera supports the requested resolution or facing mode.                        |
-| `CAMERA_PLAYBACK_FAILED`         | The stream started but the video element couldn't play it.                         |
-| `CAMERA_TIMEOUT`                 | The stream didn't start within `timeoutMs`.                                        |
-| `CAMERA_ABORTED`                 | Setup was cancelled via `signal`, or superseded by another `setupCamera()` call.   |
-| `CAMERA_ERROR`                   | Any other camera failure. See `cause`.                                             |
-| `MODEL_LOAD_FAILED`              | The runtime or the model couldn't be loaded. See `cause`.                          |
-| `MEASURER_DISPOSED`              | The measurer was used after `dispose()`.                                           |
-| `FRAME_NOT_READY`                | The frame has no image data yet, for example a video that hasn't started.          |
-| `DETECTION_FAILED`               | MediaPipe threw an error. See `cause`.                                             |
-| `PERSON_NOT_DETECTED`            | Nobody was found in the frame.                                                     |
-| `KEYPOINTS_NOT_VISIBLE`          | A person was found, but the shoulders and hips aren't all visible.                 |
-| `CAPTURE_TIMEOUT`                | `capture()` didn't see enough good frames in time. `guidance` says why.            |
-| `CAPTURE_UNSTABLE`               | `capture()` saw good frames, but their measurements kept changing.                 |
-| `CAPTURE_ABORTED`                | `capture()` was stopped, aborted, or replaced by `start()` or another `capture()`. |
+| Code                             | Meaning                                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| `CAMERA_INSECURE_CONTEXT`        | The page isn't served over HTTPS or localhost.                                        |
+| `CAMERA_UNSUPPORTED`             | The browser has no camera API.                                                        |
+| `CAMERA_PERMISSION_DENIED`       | The user or browser policy blocked camera access.                                     |
+| `CAMERA_NOT_FOUND`               | No camera is connected.                                                               |
+| `CAMERA_NOT_READABLE`            | The camera is in use by another app, or a hardware error occurred.                    |
+| `CAMERA_CONSTRAINTS_UNSATISFIED` | No camera supports the requested resolution or facing mode.                           |
+| `CAMERA_PLAYBACK_FAILED`         | The stream started but the video element couldn't play it.                            |
+| `CAMERA_TIMEOUT`                 | The stream didn't start within `timeoutMs`.                                           |
+| `CAMERA_ABORTED`                 | Setup was cancelled via `signal`, or superseded by another `setupCamera()` call.      |
+| `CAMERA_ERROR`                   | Any other camera failure. See `cause`.                                                |
+| `MODEL_LOAD_FAILED`              | The runtime or the model couldn't be loaded. See `cause`.                             |
+| `MEASURER_DISPOSED`              | The measurer was used after `dispose()`.                                              |
+| `FRAME_NOT_READY`                | The frame has no image data yet, for example a video that hasn't started.             |
+| `DETECTION_FAILED`               | MediaPipe threw an error. See `cause`.                                                |
+| `PERSON_NOT_DETECTED`            | Nobody was found in the frame.                                                        |
+| `KEYPOINTS_NOT_VISIBLE`          | A person was found, but the shoulders and hips aren't all visible.                    |
+| `CAPTURE_TIMEOUT`                | `capture()` didn't see enough good frames in time. `guidance` says why.               |
+| `CAPTURE_UNSTABLE`               | `capture()` saw good frames, but their measurements kept changing.                    |
+| `CAPTURE_ABORTED`                | `capture()` was stopped, aborted, or replaced by `start()` or another `capture()`.    |
+| `MEASURER_NOT_READY`             | `useBodyMeasurement`'s `capture()` was called before the camera and model were ready. |
+| `INVALID_SIZE_CHART`             | `recommendSize()` got an invalid chart. The message lists the problems.               |
+| `MEASUREMENTS_NOT_CALIBRATED`    | `recommendSize()` got pixel measurements. Calibrate the measurer.                     |
+| `NO_MATCHING_MEASUREMENTS`       | None of the measurements matches a dimension in the size chart.                       |
+
+The [troubleshooting guide](./docs/troubleshooting.md) explains what to check for each code.
 
 ## Privacy
 
-Frames are processed on the device and are never uploaded by this package. The only network requests download the MediaPipe runtime and model, from the CDNs above or from your own server.
+Frames are processed on the device. This package never uploads them and has no analytics. It downloads the MediaPipe runtime and model, from the CDNs above or from your own server. MediaPipe itself also sends usage metrics, which don't include the images or video, to Google. Its notice makes you responsible for getting your users' consent to that. See [privacy](./docs/privacy.md) for the details, and for how to block the metrics.
+
+## Documentation
+
+- [API reference](https://jovialp.github.io/body-measurement-ai/api/)
+- [Browser support](./docs/browser-support.md)
+- [Troubleshooting](./docs/troubleshooting.md), including Content Security Policy
+- [Privacy](./docs/privacy.md)
+- [Accuracy benchmark](./benchmark/README.md)
+- [Migration guide from v1](./docs/migration-v2.md)
 
 ## Migrating from v1
 

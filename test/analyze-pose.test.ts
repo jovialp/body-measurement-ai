@@ -120,6 +120,26 @@ describe("analyzePose guidance", () => {
     expect(result.guidance).toEqual(["STAND_FEET_APART"]);
   });
 
+  it.each([
+    ["a lunge", L.leftKnee, { dx: 0.15, dy: 0.02 }],
+    ["bent knees", L.leftAnkle, { dx: 0.15, dy: -0.1 }],
+  ])("asks to stand straight with %s and lowers the leg-dependent measurements", (_, moved, by) => {
+    const { frame } = syntheticFrame();
+    const landmarks = frame.landmarks.map((p, i) =>
+      i === moved ? { ...p, x: p.x + by.dx, y: p.y + by.dy } : p,
+    );
+    const straight = expectSuccess(analyzePose(frame, PIXELS));
+    const bent = expectSuccess(analyzePose({ ...frame, landmarks }, PIXELS));
+
+    expect(bent.guidance).toEqual(["STAND_STRAIGHT"]);
+    for (const name of ["height", "hipWidth", "inseam"] as const) {
+      expect(bent.measurements[name]?.confidence).toBeLessThan(0.35);
+    }
+    expect(bent.measurements.waistWidth?.confidence).toBe(
+      straight.measurements.waistWidth?.confidence,
+    );
+  });
+
   it("asks to step back when the head is cut off", () => {
     const result = expectSuccess(analyzePose(syntheticFrame({}, { top: -20 }).frame));
     expect(result.measurements.height).toBeUndefined();

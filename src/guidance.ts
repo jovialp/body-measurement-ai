@@ -1,3 +1,4 @@
+import { angleFromVertical } from "./geometry.js";
 import type { GuidanceCode, Point, View } from "./types.js";
 
 export interface GuidanceInput {
@@ -14,6 +15,8 @@ export interface GuidanceInput {
   floorY?: number;
   armsOverlap: boolean;
   legsTogether: boolean;
+  /** A thigh is far from vertical or a knee is bent, as in a lunge or a wide stance. */
+  legsBent: boolean;
 }
 
 const EDGE_MARGIN = 0.01;
@@ -51,11 +54,9 @@ export function poseGuidance(input: GuidanceInput): GuidanceCode[] {
   if (input.view === "front" && ratio < FRONT_MIN_RATIO) guidance.add("FACE_CAMERA");
   if (input.view === "side" && ratio > SIDE_MAX_RATIO) guidance.add("TURN_SIDEWAYS");
 
-  const tilt =
-    (Math.atan2(Math.abs(input.hips.x - input.shoulders.x), input.hips.y - input.shoulders.y) *
-      180) /
-    Math.PI;
-  if (tilt > MAX_TILT_DEGREES) guidance.add("STAND_STRAIGHT");
+  if (angleFromVertical(input.shoulders, input.hips) > MAX_TILT_DEGREES || input.legsBent) {
+    guidance.add("STAND_STRAIGHT");
+  }
 
   if (input.view === "front" && input.armsOverlap) guidance.add("ARMS_AWAY_FROM_BODY");
   if (input.view === "front" && input.legsTogether) guidance.add("STAND_FEET_APART");

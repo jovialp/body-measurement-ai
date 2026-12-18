@@ -1,51 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setupCamera, stopCamera } from "../src/camera.js";
-
-class FakeTrack {
-  readyState = "live";
-  stop() {
-    this.readyState = "ended";
-  }
-}
-
-class FakeStream {
-  readonly tracks = [new FakeTrack()];
-  getTracks() {
-    return this.tracks;
-  }
-  get live() {
-    return this.tracks.some((track) => track.readyState === "live");
-  }
-}
-
-class FakeVideo extends EventTarget {
-  muted = false;
-  playsInline = false;
-  error = null;
-  /** Dispatch `loadedmetadata` shortly after a stream is attached. */
-  autoLoad = true;
-  play = vi.fn(() => Promise.resolve());
-  private stream: unknown = null;
-
-  get srcObject(): unknown {
-    return this.stream;
-  }
-
-  set srcObject(value: unknown) {
-    this.stream = value;
-    if (value && this.autoLoad) {
-      setTimeout(() => this.dispatchEvent(new Event("loadedmetadata")), 0);
-    }
-  }
-}
-
-const asVideo = (video: FakeVideo) => video as unknown as HTMLVideoElement;
-
-function stubCamera(getUserMedia: () => Promise<FakeStream>) {
-  const mock = vi.fn(getUserMedia);
-  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: mock } });
-  return mock;
-}
+import { asVideo, FakeStream, FakeVideo, stubCamera } from "./fixtures/fakes.js";
 
 afterEach(() => {
   vi.useRealTimers();

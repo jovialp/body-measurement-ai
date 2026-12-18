@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.0
+
+### Minor Changes
+
+- Size recommendations, a React hook, examples and documentation.
+
+  - **Size recommendations.** `recommendSize(measurements, chart, options)` picks the best size from a garment's size chart. It takes a `fit` preference (`slim`, `regular` or `relaxed`) and per-dimension `weights`, and returns a confidence, how each dimension compares with the size, and a ranking of every size. `validateSizeChart()` checks charts, and their JSON schema is exported as `body-measurement-ai/size-chart.schema.json`. `SAMPLE_SIZE_CHART` is an illustrative chart for demos and tests. New error codes: `INVALID_SIZE_CHART`, `MEASUREMENTS_NOT_CALIBRATED` and `NO_MATCHING_MEASUREMENTS`.
+  - **React hook.** `useBodyMeasurement(video, options)` from `body-measurement-ai/react` runs the camera and the model for a component. It returns the `status`, the latest `result`, the `error` and `capture()`. It's safe under StrictMode, and applies calibration changes without reloading the model. React 18 or later is an optional peer dependency. New error code: `MEASURER_NOT_READY`.
+  - **Leg posture.** `STAND_STRAIGHT` now also flags bent knees and widely spread legs, which push the thighs into the hip measurement and shorten the body. `capture()` skips those frames, and results lower the confidence of `height`, `inseam`, `hipWidth` and `hipDepth`.
+  - **Examples and documentation.** A plain TypeScript demo, deployed to GitHub Pages, and a Next.js example. An API reference, and guides for browser support, privacy and troubleshooting.
+  - **Privacy.** The README said that the only network requests download the MediaPipe runtime and model. MediaPipe also sends usage metrics, which don't include images or video, to Google. See the [privacy guide](https://github.com/jovialp/body-measurement-ai/blob/master/docs/privacy.md).
+
+  `ErrorCode` has four new codes. Code that handles every `ErrorCode` exhaustively needs them too.
+
 ## 2.1.0
 
 ### Minor Changes

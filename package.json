@@ -1,13 +1,18 @@
 {
   "name": "body-measurement-ai",
-  "version": "2.1.0",
-  "description": "Estimate body measurements (height, shoulder, chest, waist and hip widths, inseam, arm length) from a webcam feed in the browser with MediaPipe Pose Landmarker",
+  "version": "2.2.0",
+  "description": "Estimate body measurements (height, widths, circumferences, inseam, arm length) from a webcam in the browser with MediaPipe Pose Landmarker, and recommend clothing sizes",
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    },
+    "./size-chart.schema.json": "./size-charts/size-chart.schema.json",
     "./package.json": "./package.json"
   },
   "main": "./dist/index.js",
@@ -15,6 +20,7 @@
   "sideEffects": false,
   "files": [
     "dist",
+    "size-charts",
     "CHANGELOG.md"
   ],
   "scripts": {
@@ -27,6 +33,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:package": "publint --strict && attw --pack . --profile esm-only",
+    "docs": "typedoc",
     "changeset": "changeset",
     "version-packages": "changeset version && npm install --package-lock-only",
     "prepublishOnly": "npm run build"
@@ -38,7 +45,10 @@
     "pose-landmarker",
     "segmentation",
     "webcam",
+    "size-recommendation",
+    "clothing-size",
     "react",
+    "react-hook",
     "nextjs"
   ],
   "devEngines": {
@@ -54,14 +64,23 @@
     "@arethetypeswrong/cli": "^0.18.6",
     "@changesets/cli": "^3.2.0",
     "@eslint/js": "^10.0.1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "ajv": "^8.20.0",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
+    "happy-dom": "^21.0.4",
     "prettier": "^3.10.3",
     "publint": "^0.3.25",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typedoc": "^0.28.20",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
@@ -76,5 +95,13 @@
   "homepage": "https://github.com/jovialp/body-measurement-ai#readme",
   "dependencies": {
     "@mediapipe/tasks-vision": "1.4.0"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

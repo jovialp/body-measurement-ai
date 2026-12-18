@@ -1,7 +1,7 @@
 import { cmToUnit, resolveCalibration, worldScale } from "./calibration.js";
 import { combineViews } from "./circumference.js";
 import { failure } from "./errors.js";
-import { distance, lerp, median, midpoint } from "./geometry.js";
+import { angleFromVertical, bendAngle, distance, lerp, median, midpoint } from "./geometry.js";
 import { poseGuidance } from "./guidance.js";
 import { LANDMARK as L } from "./landmarks.js";
 import { MaskSampler, type SilhouetteMask } from "./mask.js";
@@ -64,6 +64,11 @@ const ANKLE_HEIGHT_RATIO = 0.042;
 const ESTIMATE_PENALTY = 0.6;
 const ARMS_OVERLAP_PENALTY = 0.3;
 const VIEW_MISMATCH_PENALTY = 0.3;
+// Standing straight, the thighs are within a few degrees of vertical and the knees are straight.
+// In a lunge or a wide stance the thighs reach into the hip band, and the body is shorter.
+const MAX_THIGH_ANGLE_DEGREES = 30;
+const MAX_KNEE_BEND_DEGREES = 30;
+const LEG_POSTURE_PENALTY = 0.3;
 
 interface RawMeasurement {
   value: number;
@@ -131,6 +136,15 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
   const raw: Partial<Record<MeasurementName, RawMeasurement>> = {};
   let armsOverlap = false;
   let legsTogether = false;
+  const legsBent = [
+    [L.leftHip, L.leftKnee, L.leftAnkle],
+    [L.rightHip, L.rightKnee, L.rightAnkle],
+  ].some(([hip, knee, ankle]) => {
+    if (!seen(hip, knee)) return false;
+    if (angleFromVertical(at(hip), at(knee)) > MAX_THIGH_ANGLE_DEGREES) return true;
+    return seen(ankle) && bendAngle(at(hip), at(knee), at(ankle)) > MAX_KNEE_BEND_DEGREES;
+  });
+  const legPenalty = legsBent ? LEG_POSTURE_PENALTY : 1;
 
   // Height: crown of the head to the floor.
   const crown = findCrown();
@@ -139,7 +153,7 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
   if (fullBody) {
     raw.height = {
       value: floor.y - crown.y,
-      confidence: Math.min(crown.confidence, floor.confidence),
+      confidence: Math.min(crown.confidence, floor.confidence) * legPenalty,
       method: crown.estimated || floor.estimated ? "estimated" : "silhouette",
       overlay: [
         { x: crown.x, y: crown.y },
@@ -169,7 +183,8 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
           if (floor.y - crotchY > 0.5 * torso) {
             raw.inseam = {
               value: floor.y - crotchY,
-              confidence: Math.min(floor.confidence, minVisibilityOf(L.leftHip, L.rightHip)),
+              confidence:
+                Math.min(floor.confidence, minVisibilityOf(L.leftHip, L.rightHip)) * legPenalty,
               method: "silhouette",
               overlay: [
                 { x: hips.x, y: crotchY },
@@ -196,7 +211,10 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
         armsOverlap ||= overlaps;
         raw[name] = spanMeasurement(
           span,
-          torsoConfidence * span.coverage * (overlaps ? ARMS_OVERLAP_PENALTY : 1),
+          torsoConfidence *
+            span.coverage *
+            (overlaps ? ARMS_OVERLAP_PENALTY : 1) *
+            (name === "hipWidth" ? legPenalty : 1),
         );
       }
     }
@@ -234,7 +252,12 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
     ];
     for (const [name, band, pick] of depths) {
       const span = torsoSpan(sampler, shoulders, hips, band, pick, torso, undefined);
-      if (span) raw[name] = spanMeasurement(span, torsoConfidence * span.coverage);
+      if (span) {
+        raw[name] = spanMeasurement(
+          span,
+          torsoConfidence * span.coverage * (name === "hipDepth" ? legPenalty : 1),
+        );
+      }
     }
   }
 
@@ -252,6 +275,7 @@ export function analyzePose(frame: PoseFrame, options: AnalyzeOptions = {}): Mea
     floorY: fullBody ? floor.y : undefined,
     armsOverlap,
     legsTogether,
+    legsBent,
   });
   const wrongView = guidance.includes(view === "front" ? "FACE_CAMERA" : "TURN_SIDEWAYS");
 

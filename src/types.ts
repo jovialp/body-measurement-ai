@@ -66,7 +66,7 @@ export type BodyMeasurements = Partial<Record<MeasurementName, Measurement>>;
  * - `FACE_CAMERA` / `TURN_SIDEWAYS`: the person doesn't face the way the requested view needs.
  * - `ARMS_AWAY_FROM_BODY`: the arms touch the torso, which distorts the widths.
  * - `STAND_FEET_APART`: the legs touch, so the inseam can't be measured.
- * - `STAND_STRAIGHT`: the torso leans to one side.
+ * - `STAND_STRAIGHT`: the torso leans to one side, the knees are bent or the legs are spread wide.
  * - `HOLD_STILL`: the measurements vary too much between frames.
  * - `CHECK_HEIGHT`: the entered height is implausible or doesn't match what the camera sees.
  */
@@ -131,7 +131,11 @@ export type ErrorCode =
   | "KEYPOINTS_NOT_VISIBLE"
   | "CAPTURE_TIMEOUT"
   | "CAPTURE_UNSTABLE"
-  | "CAPTURE_ABORTED";
+  | "CAPTURE_ABORTED"
+  | "MEASURER_NOT_READY"
+  | "INVALID_SIZE_CHART"
+  | "MEASUREMENTS_NOT_CALIBRATED"
+  | "NO_MATCHING_MEASUREMENTS";
 
 /** Returned instead of throwing when something expected goes wrong. */
 export interface ErrorResult {
